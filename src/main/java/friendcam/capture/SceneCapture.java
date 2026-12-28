@@ -5,6 +5,7 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.BitSet;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -66,13 +67,15 @@ public final class SceneCapture
 	private static final int MAX_NPC_ACTORS = 8192;
 	private static final int MAX_PLAYER_ACTORS = 8192;
 	private static final int TRACKED_PER_TICK = 1024;
+	/** How far from the player, in tiles, figures and effects are filmed. */
+	static final int REACH = 12;
 	private static final int MAX_MOTION = 600_000;
 	/** Boats written a scene, and objects a boat: a harbour full of other players' boats stays bounded. */
 	private static final int MAX_BOATS = 24, MAX_BOAT_OBJECTS = 512, MAX_BOAT_ROWS = 20_000;
 	private static final int OBJECT_CHUNK = 512;
 	private static final double MAX_SECONDS = 1200;
 	private static final String PLAYER = "player";
-	private static final int KIND_GAME = 0, KIND_WALL = 1, KIND_GROUND = 2, KIND_DECORATIVE = 3;
+	static final int KIND_GAME = 0, KIND_WALL = 1, KIND_GROUND = 2, KIND_DECORATIVE = 3;
 	/** The client's units in a tile. */
 	private static final int TILE = 128;
 
@@ -81,11 +84,16 @@ public final class SceneCapture
 	private final ChunkWriter writer;
 	private final TakeClock clock;
 	private List<Actor> crowdActors = Collections.emptyList();
+	/** The IDs of crowdActors as last written. */
+	private Set<String> crowdIds = new HashSet<>();
 	private final Set<Actor> presentActors = Collections.newSetFromMap(new IdentityHashMap<>());
 	private final Map<Actor, String> actorIds = new IdentityHashMap<>();
 	private final Set<String> leftIds = new HashSet<>();
 	// Per baselined tile, the sorted signatures of the objects written for it; absent means empty.
 	private final Map<Long, long[]> sceneObjects = new HashMap<>();
+	private final MapSquares squares;
+	/** This scene's scenery has been written, or is written in full. */
+	private boolean mapped;
 	// One lookup per changing definition each game tick, even when many tiles use it.
 	private final Map<Integer, ChangingObject> changingObjects = new LinkedHashMap<>();
 	private final Set<String> actors = new HashSet<>();
@@ -104,7 +112,9 @@ public final class SceneCapture
 	private final Map<GraphicsObject, Boolean> drawnGraphics = new IdentityHashMap<>();
 	private final Map<String, long[]> lastMotion = new HashMap<>();
 	/** Unlike the last motion, kept through scene changes: the viewer adds up every difference in the footage. */
-	private final Map<String, long[]> sentMotion = new HashMap<>();
+	private final Movement movement = new Movement();
+	/** Movement is sampled every other client tick, 25 times a second. The viewer fills in between. */
+	private boolean sampled;
 	/** Each boat's objects as last written, by its world view's id; present once its scene is written. */
 	private final Map<Integer, String> boatScenes = new HashMap<>();
 	/** Boats with an object spawned or despawned on deck since their scene was written. */
@@ -131,10 +141,12 @@ public final class SceneCapture
 	private double sealedAt = -1;
 	private boolean armed;
 
-	public SceneCapture(Client client, ChunkWriter writer, String dimension, double maxSeconds)
+	/** Without map squares, all scenery is written. */
+	SceneCapture(Client client, ChunkWriter writer, String dimension, double maxSeconds, MapSquares squares)
 	{
 		this.client = client;
 		this.writer = writer;
+		this.squares = squares;
 		this.maxSeconds = Math.max(60, Math.min(MAX_SECONDS, maxSeconds));
 		this.clock = new TakeClock(dimension, this.maxSeconds);
 	}
@@ -156,6 +168,13 @@ public final class SceneCapture
 			return;
 		}
 		projectilesSeen.put(projectile, Boolean.TRUE);
+		Actor source = projectile.getSourceActor(), target = projectile.getTargetActor();
+		String sourceId = eventId(source, me), targetId = eventId(target, me);
+		WorldPoint from = projectile.getSourcePoint(), to = projectile.getTargetPoint();
+		if (sourceId == null && targetId == null && !near(me, from) && !near(me, to))
+		{
+			return;
+		}
 		if (projectileCount >= MAX_EVENTS)
 		{
 			return;
@@ -164,8 +183,6 @@ public final class SceneCapture
 		int cycle = client.getGameCycle();
 		JsonObject payload = new JsonObject();
 		payload.addProperty("graphic", projectile.getId());
-		Actor source = projectile.getSourceActor(), target = projectile.getTargetActor();
-		String sourceId = eventId(source, me), targetId = eventId(target, me);
 		if (sourceId != null)
 		{
 			payload.addProperty("source", sourceId);
@@ -174,7 +191,6 @@ public final class SceneCapture
 		{
 			payload.addProperty("target", targetId);
 		}
-		WorldPoint from = projectile.getSourcePoint(), to = projectile.getTargetPoint();
 		if (from != null)
 		{
 			payload.add("from", point(from));
@@ -194,6 +210,12 @@ public final class SceneCapture
 		{
 			projectileCount++;
 		}
+	}
+
+	private boolean near(Player me, WorldPoint there)
+	{
+		WorldPoint at = me == null ? null : onMap(me);
+		return at != null && there != null && at.distanceTo2D(there) <= REACH;
 	}
 
 	/** The id an event row names actor by, null when it is not filmed. */
@@ -230,7 +252,7 @@ public final class SceneCapture
 		seeBoats(view);
 		WorldPoint at = onMap(me);
 		return view != null && at != null && tracked(actor)
-			&& new Bounds(view, at).holds(onMap(actor));
+			&& new Bounds(view, at).holds(actor, onMap(actor));
 	}
 
 	/** Players and NPCs; a player without a name has not loaded yet. */
@@ -243,6 +265,7 @@ public final class SceneCapture
 	private static final class Bounds
 	{
 		final int baseX, baseY, sizeX, sizeY, plane;
+		final WorldPoint middle;
 
 		Bounds(WorldView view, WorldPoint at)
 		{
@@ -251,10 +274,29 @@ public final class SceneCapture
 			sizeX = view.getSizeX();
 			sizeY = view.getSizeY();
 			plane = at.getPlane();
+			middle = at;
+		}
+
+		/** Near the player, by the nearest tile the figure stands on. */
+		boolean holds(Actor actor, WorldPoint here)
+		{
+			if (!loaded(here))
+			{
+				return false;
+			}
+			NPCComposition shape = actor instanceof NPC ? ((NPC) actor).getTransformedComposition() : null;
+			int beyond = shape == null ? 0 : Math.max(0, shape.getSize() - 1);
+			return away(middle.getX(), here.getX(), beyond) <= REACH
+				&& away(middle.getY(), here.getY(), beyond) <= REACH;
+		}
+
+		private static int away(int from, int start, int beyond)
+		{
+			return Math.max(start - from, from - start - beyond);
 		}
 
 		/** In the loaded scene on the player's plane; not an on-screen check. */
-		boolean holds(WorldPoint here)
+		private boolean loaded(WorldPoint here)
 		{
 			if (here == null || here.getPlane() != plane)
 			{
@@ -368,6 +410,7 @@ public final class SceneCapture
 		}
 		presentActors.clear();
 		actorIds.clear();
+		crowdIds.clear();
 		// The next scene introduces everyone again: what the viewer knows of a figure belongs to its scene.
 		actors.clear();
 		shownNpc.clear();
@@ -375,6 +418,7 @@ public final class SceneCapture
 		sceneGraphics.clear();
 		heads.clear();
 		sceneObjects.clear();
+		mapped = false;
 		changingObjects.clear();
 		boatScenes.clear();
 		boatsChanged.clear();
@@ -405,6 +449,25 @@ public final class SceneCapture
 			lastMotion.remove(id);
 			lifecycle(id, "left", clock.time());
 		}
+	}
+
+	/** Those still in the game but no longer near the player leave the picture. */
+	private void outOfReach(double t)
+	{
+		Set<String> now = new HashSet<>();
+		for (Actor actor : crowdActors)
+		{
+			now.add(idOf(actor));
+		}
+		for (String id : crowdIds)
+		{
+			if (!now.contains(id) && leftIds.add(id))
+			{
+				lastMotion.remove(id);
+				lifecycle(id, "left", t);
+			}
+		}
+		crowdIds = now;
 	}
 
 	private boolean lifecycle(String id, String state, double t)
@@ -558,6 +621,7 @@ public final class SceneCapture
 		JsonArray crowd = new JsonArray(), changed = new JsonArray();
 		head(changed, me, PLAYER);
 		crowdActors = inThePicture(view, me, at);
+		outOfReach(t);
 		for (Actor other : crowdActors)
 		{
 			String id = idOf(other);
@@ -798,6 +862,13 @@ public final class SceneCapture
 		return screen != null && !screen.isHidden();
 	}
 
+	/** The first look at a scene, which always has everyone in it. */
+	public void opening()
+	{
+		sampled = false;
+		clientTick();
+	}
+
 	public void clientTick()
 	{
 		if (!opened())
@@ -812,9 +883,27 @@ public final class SceneCapture
 			return;
 		}
 		WorldPoint at = onMap(me);
+		view(me);
+		if (!running)
+		{
+			return;
+		}
+		sceneEffects(view, at);
+		if (!running)
+		{
+			return;
+		}
+		sampled = !sampled;
+		if (sampled)
+		{
+			movement(view, me, at);
+		}
+	}
+
+	private void movement(WorldView view, Player me, WorldPoint at)
+	{
 		Bounds bounds = new Bounds(view, at);
-		JsonArray samples = new JsonArray();
-		motionSample(samples, me, PLAYER, at, bounds);
+		motionSample(me, PLAYER, at, bounds);
 		for (Actor other : crowdActors)
 		{
 			String id = idOf(other);
@@ -823,24 +912,14 @@ public final class SceneCapture
 				continue;
 			}
 			WorldPoint here = onMap(other);
-			if (other == me || (tracked(other) && bounds.holds(here)))
+			if (other == me || (tracked(other) && bounds.holds(other, here)))
 			{
-				motionSample(samples, other, id, here, bounds);
+				motionSample(other, id, here, bounds);
 			}
 		}
-		view(me);
-		if (!running)
-		{
-			return;
-		}
-		sceneEffects(view, at.getPlane());
-		if (!running)
-		{
-			return;
-		}
-		JsonArray boatSamples = boats && running ? boatPoses(view) : null;
-		int count = samples.size() + (boatSamples == null ? 0 : boatSamples.size());
-		if (!running || count == 0)
+		JsonArray boatSamples = boats ? boatPoses(view) : new JsonArray();
+		int count = movement.waiting() + boatSamples.size();
+		if (count == 0)
 		{
 			return;
 		}
@@ -850,8 +929,8 @@ public final class SceneCapture
 			return;
 		}
 		JsonObject payload = new JsonObject();
-		payload.add("samples", samples);
-		if (boatSamples != null && boatSamples.size() > 0)
+		movement.take(payload);
+		if (boatSamples.size() > 0)
 		{
 			payload.add("boats", boatSamples);
 		}
@@ -861,12 +940,13 @@ public final class SceneCapture
 		}
 	}
 
-	private void sceneEffects(WorldView view, int plane)
+	private void sceneEffects(WorldView view, WorldPoint at)
 	{
+		int plane = at.getPlane();
 		double t = clock.time();
 		Deque<GraphicsObject> graphics = view.getGraphicsObjects();
 		int cycle = client.getGameCycle();
-		if (sameGraphics(graphics, plane, cycle))
+		if (sameGraphics(graphics, view, at, cycle))
 		{
 			return;
 		}
@@ -883,8 +963,7 @@ public final class SceneCapture
 					return;
 				}
 				LocalPoint local = graphic.getLocation();
-				if (graphic.finished() || graphic.getLevel() != plane || local == null
-					|| graphic.getStartCycle() > cycle)
+				if (!drawn(graphic, view, at, cycle))
 				{
 					continue;
 				}
@@ -932,7 +1011,7 @@ public final class SceneCapture
 	}
 
 	/** True when the spot animations drawn are exactly the ones already written, so none starts or ends. */
-	private boolean sameGraphics(Deque<GraphicsObject> graphics, int plane, int cycle)
+	private boolean sameGraphics(Deque<GraphicsObject> graphics, WorldView view, WorldPoint at, int cycle)
 	{
 		drawnGraphics.clear();
 		int scanned = 0;
@@ -944,8 +1023,7 @@ public final class SceneCapture
 				{
 					return false;
 				}
-				if (graphic.finished() || graphic.getLevel() != plane || graphic.getLocation() == null
-					|| graphic.getStartCycle() > cycle)
+				if (!drawn(graphic, view, at, cycle))
 				{
 					continue;
 				}
@@ -959,8 +1037,22 @@ public final class SceneCapture
 		return drawnGraphics.size() == sceneGraphics.size();
 	}
 
+	/** One already written stays until it ends, also when the player walks away from it. */
+	private boolean drawn(GraphicsObject graphic, WorldView view, WorldPoint at, int cycle)
+	{
+		LocalPoint local = graphic.getLocation();
+		if (graphic.finished() || graphic.getLevel() != at.getPlane() || local == null
+			|| graphic.getStartCycle() > cycle)
+		{
+			return false;
+		}
+		return sceneGraphics.containsKey(graphic)
+			|| Math.abs(view.getBaseX() + (local.getX() >> 7) - at.getX()) <= REACH
+				&& Math.abs(view.getBaseY() + (local.getY() >> 7) - at.getY()) <= REACH;
+	}
+
 	/** The actor's visible state when it changed; world is its tile, read this cycle. */
-	private void motionSample(JsonArray samples, Actor actor, String id, WorldPoint world, Bounds bounds)
+	private void motionSample(Actor actor, String id, WorldPoint world, Bounds bounds)
 	{
 		LocalPoint local = localOnMap(actor);
 		if (local == null || world == null)
@@ -996,18 +1088,7 @@ public final class SceneCapture
 		{
 			lastMotion.put(id, now);
 		}
-		JsonArray sample = new JsonArray(8);
-		sample.add(id);
-		// Thousandths of a tile, as the change since this figure's last sample.
-		long[] at = {tiles(baseX, x), tiles(baseY, y)}, last = sentMotion.put(id, at);
-		sample.add(last == null ? at[0] : at[0] - last[0]);
-		sample.add(last == null ? at[1] : at[1] - last[1]);
-		sample.add(plane);
-		sample.add(orientation);
-		sample.add(animation);
-		sample.add(frame);
-		sample.add(poseAnimation);
-		samples.add(sample);
+		movement.add(id, tiles(baseX, x), tiles(baseY, y), orientation, animation, poseAnimation, plane, frame);
 	}
 
 	private static long tiles(int base, int local)
@@ -1042,7 +1123,7 @@ public final class SceneCapture
 				continue;
 			}
 			WorldPoint here = onMap(actor);
-			if (!bounds.holds(here))
+			if (!bounds.holds(actor, here))
 			{
 				continue;
 			}
@@ -1552,6 +1633,31 @@ public final class SceneCapture
 		}
 	}
 
+	static long signature(int id, int kind, int config)
+	{
+		return signature(id, STATIC_OBJECT, kind, config);
+	}
+
+	static int id(long signature)
+	{
+		return (int) ((signature >>> 33) & 0xFFFFFF);
+	}
+
+	static int kind(long signature)
+	{
+		return (int) ((signature >>> 7) & 3);
+	}
+
+	static int type(long signature)
+	{
+		return (int) ((signature >>> 2) & 31);
+	}
+
+	static int orientation(long signature)
+	{
+		return (int) (signature & 3);
+	}
+
 	private static long signature(int id, int impostor, int kind, int config)
 	{
 		return ((long) (id & 0xFFFFFF) << 33) | impostorBits(impostor)
@@ -1585,6 +1691,9 @@ public final class SceneCapture
 		}
 		int baseX = view.getBaseX(), baseY = view.getBaseY();
 		byte[][][] settings = view.getTileSettings();
+		// An instance is put together from pieces of the map, so it is written in full.
+		Known known = mapped || squares == null || view.isInstance() ? null : new Known(baseX, baseY);
+		mapped = true;
 		JsonArray objects = new JsonArray();
 		JsonArray gone = new JsonArray();
 		JsonArray replaced = new JsonArray();
@@ -1655,6 +1764,11 @@ public final class SceneCapture
 						{
 							continue;
 						}
+						if (known != null && known.has(tileKey, found.signature))
+						{
+							written++;
+							continue;
+						}
 						// A changed look on a previously seen tile starts now, not at the scene's start.
 						JsonArray target = containsBase(before, found.signature) ? replaced : objects;
 						target.add(entry(found.signature, worldX, worldY, plane));
@@ -1680,11 +1794,81 @@ public final class SceneCapture
 		}
 		// Removals first: an object whose look changed is written as gone and then as it stands now.
 		if (!emitObjects("despawned", gone, t) || !emitObjects("spawned", replaced, t)
-			|| !emitObjects("baseline", objects, t))
+			|| (known != null && !known.write(t)) || !emitObjects("baseline", objects, t))
 		{
 			return;
 		}
 		emitItems(view, items, t);
+	}
+
+	/** What the viewer can fill in from its own game files, less what is not there right now. */
+	private final class Known
+	{
+		private final int baseX, baseY;
+		private final List<Integer> ids = new ArrayList<>();
+		private final List<MapSquares.Placed> all;
+		private final Map<Long, List<Integer>> byTile = new HashMap<>();
+		private final BitSet here = new BitSet();
+
+		Known(int baseX, int baseY)
+		{
+			this.baseX = baseX;
+			this.baseY = baseY;
+			for (int id : MapSquares.under(baseX, baseY))
+			{
+				if (squares.hash(id) != null)
+				{
+					ids.add(id);
+				}
+			}
+			all = squares.scenery(ids, baseX, baseY);
+			for (int i = 0; i < all.size(); i++)
+			{
+				MapSquares.Placed object = all.get(i);
+				byTile.computeIfAbsent(key(object.x, object.plane, object.y), ignored -> new ArrayList<>(2)).add(i);
+			}
+		}
+
+		boolean has(long tileKey, long signature)
+		{
+			for (int i : byTile.getOrDefault(tileKey, List.of()))
+			{
+				if (all.get(i).signature == signature && !here.get(i))
+				{
+					here.set(i);
+					return true;
+				}
+			}
+			return false;
+		}
+
+		boolean write(double t)
+		{
+			if (here.isEmpty())
+			{
+				return true;
+			}
+			JsonObject payload = new JsonObject();
+			payload.addProperty("base_x", baseX);
+			payload.addProperty("base_y", baseY);
+			JsonArray from = new JsonArray(), without = new JsonArray();
+			for (int id : ids)
+			{
+				from.add(id);
+				from.add(squares.hash(id));
+			}
+			// Each as the step from the one before.
+			int last = 0;
+			for (int i = here.nextClearBit(0); i < all.size(); i = here.nextClearBit(i + 1))
+			{
+				without.add(i - last);
+				last = i;
+			}
+			payload.add("squares", from);
+			payload.add("without", without);
+			log.debug("Friend Cam leaves {} objects to the map, which has {}", here.cardinality(), all.size());
+			return emit(RowTypes.MAP, t, payload, PLAYER);
+		}
 	}
 
 	/** A tile's objects; a game object is listed only on the tile it is anchored on. */
@@ -1813,10 +1997,10 @@ public final class SceneCapture
 		entry.addProperty("x", worldX);
 		entry.addProperty("y", worldY);
 		entry.addProperty("plane", plane);
-		entry.addProperty("id", (int) ((signature >>> 33) & 0xFFFFFF));
-		entry.addProperty("kind", (int) ((signature >>> 7) & 3));
-		entry.addProperty("type", (int) ((signature >>> 2) & 31));
-		entry.addProperty("orientation", (int) (signature & 3));
+		entry.addProperty("id", id(signature));
+		entry.addProperty("kind", kind(signature));
+		entry.addProperty("type", type(signature));
+		entry.addProperty("orientation", orientation(signature));
 		int impostor = (int) ((signature >>> 9) & 0xFFFFFF) - 1;
 		if (impostor >= 0)
 		{

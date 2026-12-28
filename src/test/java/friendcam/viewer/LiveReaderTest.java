@@ -10,7 +10,7 @@ import static org.junit.Assert.*;
 /** Footage read in pieces must end up the same as one read whole. */
 public class LiveReaderTest
 {
-	private static final String HEADER = "{'type':'friendcam.header','format':'friendcam/2','game':'osrs','osrs':{'cache_revision':1}}";
+	private static final String HEADER = "{'type':'friendcam.header','format':'friendcam/4','game':'osrs','osrs':{'cache_revision':1}}";
 
 	private static String pose(double t, int x)
 	{
@@ -26,11 +26,11 @@ public class LiveReaderTest
 
 	private static final String[] ROWS = {HEADER, pose(0, 200), object(0, "baseline", 7, 201),
 			object(0, "baseline", 8, 202),
-			"{'type':'osrs.motion','elapsed_s':0.1,'payload':{'samples':[['player',200500,210500,0,0,-1,-1,0]]}}",
+			"{'type':'osrs.motion','elapsed_s':0.1,'payload':{'ids':['player'],'samples':[[0,200500,210500,0,-1,0]]}}",
 			"{'type':'osrs.graphics','elapsed_s':0.2,'payload':{'spawn':[[1,55,200.5,210.5,0,0,0]],'ran':[0]}}",
 			"{'type':'osrs.projectile','elapsed_s':0.3,'payload':{'graphic':9,'from':[200,210,0],'to':[205,210,0],'start_in':0.1,'end_in':1}}",
 			pose(.6, 201), object(.6, "despawned", 7, 201), object(.6, "spawned", 9, 201),
-			"{'type':'osrs.motion','elapsed_s':0.7,'payload':{'samples':[['player',1000,0,0,0,-1,-1,0]]}}",
+			"{'type':'osrs.motion','elapsed_s':0.7,'payload':{'samples':[[0,1000]]}}",
 			"{'type':'osrs.graphics','elapsed_s':1.1,'payload':{'end':[1]}}",
 			pose(1.2, 202), object(1.2, "spawned", 7, 201), object(1.2, "spawned", 10, 230),
 			"{'type':'friendcam.scene','elapsed_s':1.8,'payload':{'dimension':'osrs:instance:1'}}",
@@ -67,7 +67,7 @@ public class LiveReaderTest
 	@Test
 	public void errorsDoNotQuoteTheData() throws Exception
 	{
-		FootageReader reader = new FootageReader();
+		FootageReader reader = new FootageReader(new friendcam.capture.MapSquares((square, file) -> null));
 		reader.append(List.of(new JsonParser().parse(ROWS[0]).getAsJsonObject()));
 		try
 		{
@@ -88,7 +88,7 @@ public class LiveReaderTest
 		Footage whole = Rows.read(text);
 		for (int size = 1; size <= ROWS.length; size++)
 		{
-			FootageReader reader = new FootageReader();
+			FootageReader reader = new FootageReader(new friendcam.capture.MapSquares((square, file) -> null));
 			Footage live = null;
 			for (int from = 0; from < ROWS.length; from += size)
 			{

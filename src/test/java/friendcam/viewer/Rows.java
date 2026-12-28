@@ -19,6 +19,6 @@ final class Rows
 				rows.add(new JsonParser().parse(line).getAsJsonObject());
 			}
 		}
-		return new FootageReader().append(rows);
+		return new FootageReader(new friendcam.capture.MapSquares((square, file) -> null)).append(rows);
 	}
 }

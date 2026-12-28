@@ -58,6 +58,8 @@ public class FriendCamPluginTest
 		set("client", client);
 		set("clientThread", mock(ClientThread.class));
 		set("toolbar", mock(ClientToolbar.class));
+		set("overlays", mock(OverlayManager.class));
+		set("mouse", mock(MouseManager.class));
 		set("http", new OkHttpClient());
 		set("gson", new Gson());
 		set("config", config);
@@ -385,12 +387,15 @@ public class FriendCamPluginTest
 				group, GroupKey.token());
 			set("name", "Me");
 			set("relay", relay[0]);
+			when(config.popup()).thenReturn(true);
 			call(plugin, "beat");
 			assertEquals("a watcher without a proper name gets no picture", false, get(plugin, "watched"));
+			assertEquals("", WatchedSign.text(plugin.filmedFor()));
 
 			name[0] = "Bob";
 			call(plugin, "beat");
 			assertEquals(true, get(plugin, "watched"));
+			assertEquals("Bob's camera is news", List.of("Bob"), ((LivePopup) get(plugin, "popup")).names());
 			verify(client, never()).addChatMessage(any(), any(), any(), any());
 			state[0] = GameState.LOGGED_IN;
 			call(plugin, "beat");
@@ -400,13 +405,19 @@ public class FriendCamPluginTest
 			status[0] = 500;
 			call(plugin, "beat");
 			assertEquals("one failure is not the end", true, get(plugin, "watched"));
+			assertEquals("still filmed, so still said", "Bob is watching you", WatchedSign.text(plugin.filmedFor()));
+			set("note", "on a PvP world");
+			assertEquals("paused", "", WatchedSign.text(plugin.filmedFor()));
+			set("note", "");
 			set("answered", System.nanoTime() - 16_000_000_000L);
 			call(plugin, "beat");
 			assertEquals(false, get(plugin, "watched"));
+			assertEquals("", WatchedSign.text(plugin.filmedFor()));
 
 			status[0] = 200;
 			share[0] = false;
 			asked.clear();
+			assertEquals("gone at once", List.of(), plugin.filmedFor());
 			changed(FriendCamConfig.SHARE);
 			for (int i = 0; i < 50 && asked.size() < 2; i++)
 			{

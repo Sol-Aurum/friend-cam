@@ -1,6 +1,7 @@
 package friendcam.viewer;
 
 import com.google.gson.JsonObject;
+import friendcam.capture.MapSquares;
 import friendcam.capture.RowTypes;
 import java.awt.Dimension;
 import java.awt.Image;
@@ -52,17 +53,17 @@ public final class LiveViewer
 		"friendcam.time", "friendcam.end",
 		RowTypes.HEADS, RowTypes.HIT, RowTypes.VIEW, RowTypes.STATS, RowTypes.INVENTORY, RowTypes.EQUIPMENT);
 	/** Rows that change scenery but not the floor. */
-	private static final Set<String> SCENERY = Set.of(RowTypes.OBJECT, RowTypes.BOAT);
+	private static final Set<String> SCENERY = Set.of(RowTypes.OBJECT, RowTypes.BOAT, RowTypes.MAP);
 	/** A whole take can be waiting when someone tunes in late. */
 	private static final int CHUNKS_A_TICK = 8;
 	/** Older takes are dropped, so that nothing piles up while the player is logged out. */
 	static final int MAX_TAKES = 3;
 
 	/** A self-contained stretch of the friend's play. */
-	private static final class Take
+	private final class Take
 	{
 		final long id;
-		final FootageReader reader = new FootageReader();
+		final FootageReader reader = new FootageReader(squares);
 		final Deque<List<JsonObject>> waiting = new ArrayDeque<>();
 		Footage footage;
 		/** The last chunk has been read / has arrived. */
@@ -84,6 +85,11 @@ public final class LiveViewer
 		}
 	}
 
+	/** How long the game gets to fetch map files, before the friend is asked to send the scenery instead. */
+	private static final double FETCH_S = 8;
+	private final MapSquares squares;
+	private long fetching;
+	private volatile boolean whole;
 	private final Client client;
 	private final OverlayManager overlays;
 	private final MouseManager mouse;
@@ -104,6 +110,7 @@ public final class LiveViewer
 		Supplier<Picture> picture, Runnable onClose, LongSupplier nanos)
 	{
 		this.client = client;
+		squares = MapSquares.of(client);
 		this.overlays = overlays;
 		this.mouse = mouse;
 		this.name = name;
@@ -183,6 +190,12 @@ public final class LiveViewer
 		{
 			stopped("Log in to keep watching");
 		}
+	}
+
+	/** Whether the friend has to send all scenery, as the game files here don't have it. */
+	public boolean whole()
+	{
+		return whole;
 	}
 
 	/** Why no more is coming, or empty. */
@@ -286,7 +299,7 @@ public final class LiveViewer
 		for (Take take : takes)
 		{
 			List<JsonObject> rows = new ArrayList<>();
-			for (int i = 0; i < CHUNKS_A_TICK && !take.waiting.isEmpty(); i++)
+			for (int i = 0; i < CHUNKS_A_TICK && !take.waiting.isEmpty() && fetched(take.waiting.peek()); i++)
 			{
 				rows.addAll(take.waiting.poll());
 			}
@@ -299,10 +312,48 @@ public final class LiveViewer
 				}
 			}
 			take.sealed = take.lastArrived && take.waiting.isEmpty();
-			if (!rows.isEmpty())
+			if (!rows.isEmpty() || !take.waiting.isEmpty())
 			{
 				return;
 			}
+		}
+	}
+
+	/** False while the game may still be fetching map files for these rows. */
+	private boolean fetched(List<JsonObject> rows)
+	{
+		for (JsonObject row : rows)
+		{
+			if (whole || !RowTypes.MAP.equals(row.get("type").getAsString()))
+			{
+				continue;
+			}
+			Boolean has = has(row);
+			if (has == null)
+			{
+				long now = nanos.getAsLong();
+				fetching = fetching == 0 ? now : fetching;
+				if (now - fetching < FETCH_S * 1e9)
+				{
+					return false;
+				}
+			}
+			whole = !Boolean.TRUE.equals(has);
+			fetching = 0;
+		}
+		return true;
+	}
+
+	private Boolean has(JsonObject row)
+	{
+		try
+		{
+			return FootageReader.has(squares, row.getAsJsonObject("payload"));
+		}
+		catch (RuntimeException invalid)
+		{
+			// The reader turns it down with a message.
+			return Boolean.TRUE;
 		}
 	}
 

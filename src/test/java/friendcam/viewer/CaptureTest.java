@@ -35,7 +35,7 @@ public class CaptureTest
 	private final Client client = mock(Client.class);
 	private final Player me = mock(Player.class);
 	private final WorldView view = mock(WorldView.class);
-	private FootageReader reader = new FootageReader();
+	private FootageReader reader = new FootageReader(new friendcam.capture.MapSquares((square, file) -> null));
 	private Footage footage;
 	private Camera camera;
 
@@ -129,6 +129,23 @@ public class CaptureTest
 	}
 
 	@Test
+	public void movementIsSampledEveryOtherClientTick()
+	{
+		tick();
+		for (int i = 1; i <= 30; i++)
+		{
+			when(me.getLocalLocation()).thenReturn(new LocalPoint(50 * 128 + 64 + i * 4, 50 * 128 + 64, -1));
+			camera.clientTick();
+			now[0] += .02;
+		}
+		camera.stop("done");
+		List<Footage.Sample> motion = footage.scenes.get(0).actors.get("player").motion;
+		// The opening one, and half of the thirty.
+		assertEquals(16, motion.size());
+		assertEquals(3200.5 + 29 * 4 / 128., motion.get(15).x, .001);
+	}
+
+	@Test
 	public void walkingAddsUpAcrossSceneChanges()
 	{
 		tick();
@@ -187,6 +204,59 @@ public class CaptureTest
 		assertArrayEquals(new int[]{-1, -1, -1, -1, -1, -1}, Footage.at(player.heads, 2).at);
 	}
 
+	private static NPC npc(int index, int x, int size)
+	{
+		NPC npc = mock(NPC.class);
+		when(npc.getId()).thenReturn(7);
+		when(npc.getIndex()).thenReturn(index);
+		when(npc.getWorldLocation()).thenReturn(new WorldPoint(x, 3200, 0));
+		when(npc.getLocalLocation()).thenReturn(new LocalPoint((x - 3150) * 128 + 64, 50 * 128 + 64, -1));
+		NPCComposition shape = mock(NPCComposition.class);
+		when(shape.getId()).thenReturn(7);
+		when(shape.getSize()).thenReturn(size);
+		when(npc.getTransformedComposition()).thenReturn(shape);
+		return npc;
+	}
+
+	private boolean seen(String id, double t)
+	{
+		Footage.Actor actor = footage.scenes.get(0).actors.get(id);
+		return actor != null && actor.sample(t) != null;
+	}
+
+	@Test
+	public void onlyThoseNearbyAreFilmed()
+	{
+		// Alone in the picture, so nobody else's pose says that it has gone.
+		NPC near = npc(1, 3212, 1);
+		film(List.of(near, npc(2, 3213 + 40, 1)), List.of());
+		tick();
+		tick();
+		stand(3199);
+		tick();
+		tick();
+		stand(3200);
+		tick();
+		tick();
+		camera.stop("done");
+		assertTrue(seen("npc:1", .7));
+		assertFalse("out of reach", seen("npc:1", 1.9));
+		assertTrue("back again, without having moved", seen("npc:1", 3.1));
+		assertFalse("never near", footage.scenes.get(0).actors.containsKey("npc:2"));
+	}
+
+	@Test
+	public void aBigOneCountsFromItsNearestTile()
+	{
+		film(List.of(npc(1, 3184, 5), npc(2, 3183, 5), npc(3, 3213, 5)), List.of());
+		tick();
+		tick();
+		camera.stop("done");
+		assertTrue(seen("npc:1", .7));
+		assertFalse(footage.scenes.get(0).actors.containsKey("npc:2"));
+		assertFalse(footage.scenes.get(0).actors.containsKey("npc:3"));
+	}
+
 	@Test
 	public void statsAndItemsFollowTheirSwitches()
 	{
@@ -236,7 +306,7 @@ public class CaptureTest
 			when(client.getCameraFpX()).thenReturn((float) (x + out * Math.sin(yaw)));
 			when(client.getCameraFpY()).thenReturn((float) (y - out * Math.cos(yaw)));
 			when(client.getCameraFpZ()).thenReturn((float) (-90 - look[2] * Math.sin(pitch)));
-			reader = new FootageReader();
+			reader = new FootageReader(new friendcam.capture.MapSquares((square, file) -> null));
 			for (int i = 0; i < 4; i++)
 			{
 				tick();
@@ -259,7 +329,7 @@ public class CaptureTest
 			assertEquals(look[2], view.distance, 5);
 		}
 		when(client.getScale()).thenReturn(1067 / 2);
-		reader = new FootageReader();
+		reader = new FootageReader(new friendcam.capture.MapSquares((square, file) -> null));
 		for (int i = 0; i < 4; i++)
 		{
 			tick();

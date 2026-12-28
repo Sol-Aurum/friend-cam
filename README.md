@@ -6,7 +6,7 @@ Watch a friend play from a small window in your own client, about 14 seconds beh
 
 ![A friend fights a King Scorpion, and Friend Cam shows the same fight a few seconds later](docs/watch-a-friend.gif)
 
-It isn't a video stream. Your friend's plugin sends what is happening around them, and yours draws it from your own game files. That means you can turn and zoom the camera however you like without moving theirs.
+It isn't a video stream. Your friend's plugin sends what is happening around them, and yours draws it from your own game files. Most walls, trees and buildings aren't sent at all: your game already has the map, so only what differs from it is. That means you can turn and zoom the camera however you like without moving theirs.
 
 ![Turning and zooming the camera](docs/move-the-camera.gif)
 
@@ -20,12 +20,12 @@ Or pop it out into its own window, which fits up to six friends:
 
 ## Getting started
 
-You need a relay, a small server that passes the data between you. There is no public one, so someone in your group has to [run it](#running-a-relay).
+You need a relay, a small server that passes the data between you. There is no public one, so someone in your group has to run it. It is a separate program with [its own repository](https://github.com/Sol-Aurum/friend-cam-relay), and the plugin never downloads or starts it.
 
 1. One person presses **Create group** in the side panel and enters the relay's address.
 2. They press **Copy invite** and send it to their friends, who paste it under **Enter invite**.
 3. Anyone who wants to be watched ticks **Camera** under **Sharing Options**. You can also share your stats, inventory and equipment. Everything is off until you tick it.
-4. Press **Watch** next to a friend. The picture takes 15 to 25 seconds to start.
+4. Press **Watch** next to a friend, or on the popup that appears for 15 seconds when someone starts sharing. The picture takes 15 to 25 seconds to start.
 
 Drag the picture to turn the camera, shift-drag to pan and scroll to zoom. Drag the title bar to move the window and the bottom right corner to resize it.
 
@@ -39,11 +39,11 @@ If the game gets slow while you watch, lower the resolution first: the picture i
 
 ## What you share
 
-Nothing about your game is captured until someone in your group opens your camera. The side panel lists who is watching, and a chat message tells you when someone starts.
+Nothing about your game is captured until someone in your group opens your camera. While someone watches, a sign with a red dot stays on your game screen. The side panel lists who it is, and a chat message tells you when someone starts.
 
 While someone watches, they get your position, your camera angle and what a player standing next to you would see: how you look, your health bar, hitsplats, overhead prayer and skull. Your stats, inventory and exact equipment are only sent if you ticked them. Your chat, bank, interfaces and clicks are never sent.
 
-Players near you show up too, as "Adventurer 1", "Adventurer 2" and so on. Their names are not sent.
+Players and NPCs within 12 tiles of you show up too, the players as "Adventurer 1", "Adventurer 2" and so on. Their names are not sent, and nothing is sent about those further away.
 
 Sharing pauses on PvP worlds. It does **not** pause in the Wilderness, but there everything is sent at least 15 seconds late.
 
@@ -51,23 +51,9 @@ The invite is the only key to your group. Anyone who has it can join, watch and 
 
 Your client contacts the relay every few seconds while you are in a group, even when you aren't sharing. The relay sees your IP address, when you are connected and how much you send. It also sees which member of a group is watching which, by random IDs rather than names. It can't read names or anything from the game, because those are encrypted with a key made from the join code, which the relay never gets. Your friends can't see your IP address.
 
-## Running a relay
-
-The relay is a single Python file with no dependencies. It keeps recent data in memory and writes nothing to disk.
-
-With Docker, run this in the `relay` folder. It listens on port 8720 on all network interfaces.
-
-```
-docker compose up -d --build
-```
-
-Or run `python3 relay.py` with Python 3.9 or later. That listens on `127.0.0.1:8720` unless you set `BIND` and `PORT`.
-
-If it can be reached from the internet, put it behind a reverse proxy with HTTPS. Also set `RELAY_GROUPS` to the IDs your groups get from **Copy group ID**, separated by commas, or anyone who finds the relay can use it. A group ID doesn't reveal the join code.
-
 ## Building it yourself
 
-You need JDK 11. `./gradlew run` starts a developer client with the plugin, and `./gradlew test` runs the tests (they need `python3`). See [docs/development.md](docs/development.md) for how the code is laid out and what changed from 3D Replay Recorder.
+You need JDK 11. `./gradlew run` starts a developer client with the plugin, and `./gradlew test` runs the tests. See [docs/development.md](docs/development.md) for how the code is laid out and what changed from 3D Replay Recorder.
 
 ## Credits and licence
 

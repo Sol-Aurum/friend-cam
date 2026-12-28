@@ -29,10 +29,11 @@ public final class Camera
 	private final Gson gson;
 	private final Sink sink;
 	private final LongSupplier nanos, wall;
+	private final MapSquares squares;
 	private SceneCapture capture;
 	private ChunkWriter writer;
 	private SceneIdentity scene;
-	private boolean paced, rediscover, stats, inventory, equipment;
+	private boolean paced, rediscover, whole, stats, inventory, equipment;
 	private long take;
 	private int number, ticks = USUAL;
 	private double cutAt;
@@ -50,6 +51,7 @@ public final class Camera
 		this.sink = sink;
 		this.nanos = nanos;
 		this.wall = wall;
+		squares = MapSquares.of(client);
 	}
 
 	/** What to film beside the picture. */
@@ -58,6 +60,16 @@ public final class Camera
 		this.stats = stats;
 		this.inventory = inventory;
 		this.equipment = equipment;
+	}
+
+	/** Whether to film all scenery, for someone whose game files don't match. It takes a new take to tell them. */
+	public void whole(boolean all)
+	{
+		if (all && !whole)
+		{
+			stop("scenery is wanted");
+		}
+		whole = all;
 	}
 
 	/** Game ticks between uploads. A change is sent at once, as viewers need to know. */
@@ -105,7 +117,7 @@ public final class Camera
 		capture.personal(stats, inventory, equipment);
 		if (opening)
 		{
-			capture.clientTick();
+			capture.opening();
 		}
 		double now = capture.seconds();
 		// Half a tick early, as ticks are never exactly on time.
@@ -133,7 +145,7 @@ public final class Camera
 		}
 		scene = SceneIdentity.of(view);
 		writer = new ChunkWriter(gson);
-		capture = new SceneCapture(client, writer, scene.dimension(), TAKE_S * 2);
+		capture = new SceneCapture(client, writer, scene.dimension(), TAKE_S * 2, whole ? null : squares);
 		capture.clock().source(nanos);
 		capture.start();
 		number = 0;

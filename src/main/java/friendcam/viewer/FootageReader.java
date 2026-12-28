@@ -5,6 +5,8 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import friendcam.capture.GroundRows;
+import friendcam.capture.MapSquares;
+import friendcam.capture.Movement;
 import friendcam.capture.TakeClock;
 import friendcam.capture.RowTypes;
 import java.io.IOException;
@@ -23,12 +25,14 @@ final class FootageReader
 {
 	static final long MAX_GROUND_VALUES = 40_000_000;
 	static final int MAX_SCENE_OBJECTS = 100_000, MAX_OBJECTS = 2_000_000;
+	/** A scene is at most three map squares wide. */
+	private static final int MAX_SQUARES = 9;
 	/** Items on the ground at once. Each one searches them all. */
 	private static final int MAX_DROPS = 2048;
 	private int itemChanges, samples, objects, actors, appearances;
 	private long groundValues;
 	private int shots, graphics, notes;
-	private final Map<String, long[]> motionCoordinates = new HashMap<>();
+	private final Movement movement = new Movement();
 	private final Map<String, Boat> loaded = new HashMap<>();
 	private final Set<Actor> crowd = new HashSet<>();
 	private int boatRows, boatCorners, boatSamples;
@@ -38,6 +42,29 @@ final class FootageReader
 	private Scene liveScene;
 	private double liveTime;
 	private final Set<List<Scenery>> touched = Collections.newSetFromMap(new IdentityHashMap<>());
+	private final MapSquares squares;
+
+	FootageReader(MapSquares squares)
+	{
+		this.squares = squares;
+	}
+
+	/** Whether the game files here have the scenery a row leaves out: null while the game may still be fetching them. */
+	static Boolean has(MapSquares squares, JsonObject payload)
+	{
+		JsonArray from = array(payload, "squares");
+		boolean missing = false;
+		for (int i = 0; i + 1 < from.size() && i < MAX_SQUARES * 2; i += 2)
+		{
+			Integer hash = squares.hash(from.get(i).getAsInt());
+			missing |= hash == null;
+			if (hash != null && hash != from.get(i + 1).getAsInt())
+			{
+				return false;
+			}
+		}
+		return missing ? null : Boolean.TRUE;
+	}
 
 	/**
 	 * Adds the next rows and indexes only what they changed. The caller must own the
@@ -367,6 +394,10 @@ final class FootageReader
 				boat(s, t, p);
 				break;
 			case RowTypes.MOTION:
+				for (JsonElement e : array(p, "ids"))
+				{
+					movement.name(e.getAsString());
+				}
 				for (JsonElement e : array(p, "samples"))
 				{
 					motion(s, t, e.getAsJsonArray());
@@ -374,6 +405,13 @@ final class FootageReader
 				for (JsonElement e : array(p, "boats"))
 				{
 					boatPose(t, e.getAsJsonArray());
+				}
+				break;
+			case RowTypes.MAP:
+				// The viewer has asked for all of it by now.
+				if (Boolean.TRUE.equals(has(squares, p)))
+				{
+					scenery(s, p);
 				}
 				break;
 			case RowTypes.OBJECT:
@@ -556,32 +594,67 @@ final class FootageReader
 
 	private void motion(Scene s, double t, JsonArray a) throws IOException
 	{
-		if (a.size() < 8)
+		long[] sample = new long[a.size()];
+		for (int i = 0; i < sample.length; i++)
 		{
-			throw new IllegalArgumentException("Short motion sample");
+			double value = num(a, i);
+			if (value != Math.rint(value) || Math.abs(value) > 200_000_000)
+			{
+				throw new IOException("Invalid motion sample.");
+			}
+			sample[i] = (long) value;
 		}
-		String id = a.get(0).getAsString();
-		Actor moving = actor(s, id);
-		double x = num(a, 1), y = num(a, 2);
-		if (x != Math.rint(x) || y != Math.rint(y) || Math.abs(x) > 200_000_000 || Math.abs(y) > 200_000_000)
-		{
-			throw new IOException("Invalid motion coordinates");
-		}
-		// Each is the change since the figure's last, across scene changes and rejoins.
-		long[] at = motionCoordinates.computeIfAbsent(id, ignored -> new long[2]);
-		at[0] += (long) x;
-		at[1] += (long) y;
-		add(moving, moving.motion, new Sample(t, at[0] / 1000.0, at[1] / 1000.0, plane((int) num(a, 3)),
-			(int) num(a, 4), (int) num(a, 5), (int) num(a, 6), (int) num(a, 7), -1));
+		Movement.Figure now = movement.read(sample);
+		Actor moving = actor(s, now.id);
+		add(moving, moving.motion, new Sample(t, now.x / 1000.0, now.y / 1000.0, plane(now.plane), now.orientation,
+			now.animation, now.frame, now.pose, -1));
 	}
 
-	private void object(Scene s, double t, String scope, JsonObject j) throws IOException
+	/** Scenery from the game files here. */
+	private void scenery(Scene s, JsonObject p) throws IOException
 	{
-		// Budgeted per scene as well: a raid loads a new instance per room.
+		JsonArray from = array(p, "squares"), without = array(p, "without");
+		if (from.size() > MAX_SQUARES * 2 || from.size() % 2 != 0)
+		{
+			throw new IOException("Invalid map squares.");
+		}
+		List<Integer> ids = new ArrayList<>();
+		for (int i = 0; i < from.size(); i += 2)
+		{
+			ids.add(from.get(i).getAsInt());
+		}
+		int next = 0, skip = without.size() == 0 ? -1 : without.get(0).getAsInt(), at = 0;
+		for (MapSquares.Placed object : squares.scenery(ids, integer(p, "base_x", 0), integer(p, "base_y", 0)))
+		{
+			if (at++ == skip)
+			{
+				skip = ++next < without.size() ? skip + without.get(next).getAsInt() : -1;
+				continue;
+			}
+			count(s);
+			Scenery mapped = new Scenery(s.start, object.x, object.y, object.plane, object.id, object.type,
+				object.orientation, object.kind, true);
+			List<Scenery> track = s.objects.computeIfAbsent(mapped.key(), ignored -> new ArrayList<>());
+			if (track.isEmpty())
+			{
+				track.add(mapped);
+				touched.add(track);
+			}
+		}
+	}
+
+	/** Budgeted per scene as well: a raid loads a new instance per room. */
+	private void count(Scene s) throws IOException
+	{
 		if (++s.objectEntries > MAX_SCENE_OBJECTS || ++objects > MAX_OBJECTS)
 		{
 			throw new IOException("Too many scene objects.");
 		}
+	}
+
+	private void object(Scene s, double t, String scope, JsonObject j) throws IOException
+	{
+		count(s);
 		boolean baseline = "baseline".equals(scope);
 		Scenery object = scenery(j, baseline ? s.start : t, !"despawned".equals(scope));
 		// Impostors may change between spawn and despawn; identity is the original object.

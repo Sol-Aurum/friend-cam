@@ -15,7 +15,7 @@ import java.util.zip.GZIPOutputStream;
 public final class ChunkWriter
 {
 	/** All that is ever sent. A row of any other type is dropped here. */
-	private static final Set<String> SENT = Set.of(RowTypes.SCENE, RowTypes.REGION, RowTypes.GROUND,
+	private static final Set<String> SENT = Set.of(RowTypes.SCENE, RowTypes.REGION, RowTypes.GROUND, RowTypes.MAP,
 		RowTypes.LIFECYCLE, RowTypes.PRESENCE, RowTypes.APPEARANCE, RowTypes.POSITION,
 		RowTypes.POSES, RowTypes.MOTION, RowTypes.BOAT, RowTypes.OBJECT, "osrs.npc_variant",
 		"osrs.ground_items", "osrs.projectile", "osrs.graphics", "friendcam.end",

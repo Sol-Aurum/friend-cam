@@ -12,7 +12,7 @@ import static org.mockito.Mockito.*;
 /** Where the camera looks, and what is kept of it. */
 public class ViewTest
 {
-	private static final String HEADER = "{\"type\":\"friendcam.header\",\"format\":\"friendcam/2\",\"game\":\"osrs\"}\n";
+	private static final String HEADER = "{\"type\":\"friendcam.header\",\"format\":\"friendcam/4\",\"game\":\"osrs\"}\n";
 	private final LiveViewer.Frame kept = mock(LiveViewer.Frame.class);
 
 	private FloatingOverlay open()

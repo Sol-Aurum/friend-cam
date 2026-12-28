@@ -10,6 +10,8 @@ public final class RowTypes
 	public static final String POSES = "osrs.poses", MOTION = "osrs.motion", APPEARANCE = "osrs.appearance";
 	public static final String OBJECT = "osrs.object", REGION = "osrs.region";
 	public static final String GROUND = "osrs.ground";
+	/** Which map squares to take the scenery from, and which of their objects not to. */
+	public static final String MAP = "friendcam.map";
 	/** A Sailing boat's own scene, in its own tiles: objects and ground when they change, "gone" when it unloads. */
 	public static final String BOAT = "osrs.boat";
 

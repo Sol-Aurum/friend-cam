@@ -8,7 +8,7 @@ import java.util.function.LongSupplier;
 public final class TakeClock
 {
 	/** Raise it when older versions could not show the picture. */
-	public static final String FORMAT = "friendcam/2";
+	public static final String FORMAT = "friendcam/4";
 	public static final String GAME = "osrs";
 
 	/** Current coordinate space; the header retains the initial dimension. */

@@ -57,6 +57,9 @@ final class Relay
 		/** Why nothing is being filmed, or empty. */
 		String note = "";
 
+		/** Its game files lack some scenery it is watching, so whoever films it sends everything. */
+		boolean whole;
+
 		/** Checks what another client sent before it reaches the chat box and side panel. */
 		boolean sane()
 		{

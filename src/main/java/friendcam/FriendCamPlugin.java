@@ -127,6 +127,8 @@ public class FriendCamPlugin extends Plugin
 	private int turn;
 	private static final long TICK_NANOS = 3_000_000L;
 	private volatile boolean watched;
+	/** Someone watching can't fill in the scenery. */
+	private volatile boolean whole;
 	private volatile Picture picture;
 	private final AtomicBoolean asking = new AtomicBoolean();
 	/** When the last extra beat was done. One serves all cameras. */
@@ -138,6 +140,8 @@ public class FriendCamPlugin extends Plugin
 		FriendCamConfig.SHARE_EQUIPMENT);
 	private volatile String name, note = "";
 	private volatile View view = new View();
+	private final WatchedSign sign = new WatchedSign(this::filmedFor);
+	private final LivePopup popup = new LivePopup(this::watch, System::nanoTime);
 	/** The watchers the player has seen a chat message about. */
 	private final Set<String> told = ConcurrentHashMap.newKeySet();
 	/** When the relay last answered a beat. On the net thread. */
@@ -171,6 +175,9 @@ public class FriendCamPlugin extends Plugin
 		{
 			cameraOnly();
 		}
+		overlays.add(sign);
+		overlays.add(popup);
+		mouse.registerMouseListener(popup);
 		picture = picture();
 		room = new Room(frame(), this::others);
 		camera = new Camera(client, gson, this::send, System::nanoTime);
@@ -198,6 +205,9 @@ public class FriendCamPlugin extends Plugin
 	protected void shutDown()
 	{
 		enabled = false;
+		overlays.remove(sign);
+		overlays.remove(popup);
+		mouse.unregisterMouseListener(popup);
 		// By the time this runs, the plugin may have been started again.
 		Camera last = camera;
 		Room closing = room;
@@ -265,6 +275,7 @@ public class FriendCamPlugin extends Plugin
 		Relay old = relay;
 		relay = null;
 		watched = false;
+		popup.reset();
 		clientThread.invoke(this::closeAll);
 		if (old != null)
 		{
@@ -330,6 +341,7 @@ public class FriendCamPlugin extends Plugin
 			card.name = me;
 			card.sharing = config.share();
 			card.note = note;
+			card.whole = open.stream().anyMatch(each -> each.viewer.whole());
 			List<Relay.Member> all = now.beat(card, watching());
 			answered = System.nanoTime();
 			List<Relay.Member> others = new ArrayList<>();
@@ -349,7 +361,8 @@ public class FriendCamPlugin extends Plugin
 			{
 				follow(each, others, now);
 			}
-			boolean share = config.share();
+			popup.update(others, watching(), config.popup());
+			boolean share = config.share(), scenery = false;
 			told.retainAll(share ? watchers : List.of());
 			List<String> names = new ArrayList<>();
 			for (Relay.Member member : others)
@@ -359,11 +372,13 @@ public class FriendCamPlugin extends Plugin
 					continue;
 				}
 				names.add(member.card.name);
+				scenery |= member.card.whole;
 				if (share && !told.contains(member.id))
 				{
 					tell(member);
 				}
 			}
+			whole = scenery;
 			// Only for those the player can see: a client that hides its name gets no picture.
 			watched = config.share() && now == relay && !names.isEmpty();
 			publish("", others, share ? names : List.of());
@@ -379,8 +394,15 @@ public class FriendCamPlugin extends Plugin
 			{
 				each.watcher.screen.trouble("Can't reach the relay, retrying...");
 			}
-			publish("Can't use the relay: " + e.getMessage(), view.members, List.of());
+			publish("Can't use the relay: " + e.getMessage(), view.members,
+				watched ? view.watchedBy : List.of());
 		}
+	}
+
+	/** Who sees the player right now. */
+	List<String> filmedFor()
+	{
+		return enabled && watched && config.share() && note.isEmpty() ? view.watchedBy : List.of();
 	}
 
 	private Set<String> watching()
@@ -867,6 +889,7 @@ public class FriendCamPlugin extends Plugin
 		}
 		camera.sharing(config.shareStats(), config.shareInventory(), config.shareEquipment());
 		camera.every(config.updateTicks());
+		camera.whole(whole);
 		inWilderness = client.getVarbitValue(VarbitID.INSIDE_WILDERNESS) == 1;
 		wilderness = inWilderness || wilderness && camera.rolling();
 		camera.gameTick(watched && note.isEmpty() && !resting);

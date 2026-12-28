@@ -17,8 +17,12 @@ import org.junit.AfterClass;
 import org.junit.BeforeClass;
 import org.junit.Test;
 import static org.junit.Assert.*;
+import static org.junit.Assume.assumeTrue;
 
-/** Two plugins' network halves talking through the real relay. */
+/**
+ * Two plugins' network halves talking through the real relay, which has its own repository. Clone it next to this one,
+ * or set FRIENDCAM_RELAY to its folder. Without it, the tests that need it are skipped.
+ */
 public class EndToEndTest
 {
 	private static final OkHttpClient HTTP = new OkHttpClient();
@@ -29,13 +33,20 @@ public class EndToEndTest
 	@BeforeClass
 	public static void start() throws Exception
 	{
+		String set = System.getenv("FRIENDCAM_RELAY");
+		File relay = new File(set == null ? "../friend-cam-relay" : set);
+		if (!new File(relay, "relay.py").isFile())
+		{
+			assertNull("no relay.py in FRIENDCAM_RELAY", set);
+			return;
+		}
 		int port;
 		try (ServerSocket free = new ServerSocket(0))
 		{
 			port = free.getLocalPort();
 		}
 		url = "http://127.0.0.1:" + port;
-		ProcessBuilder python = new ProcessBuilder("python3", "relay.py").directory(new File("relay")).inheritIO();
+		ProcessBuilder python = new ProcessBuilder("python3", "relay.py").directory(relay).inheritIO();
 		python.environment().put("PORT", "" + port);
 		server = python.start();
 		for (int i = 0;; i++)
@@ -58,7 +69,15 @@ public class EndToEndTest
 	@AfterClass
 	public static void stop()
 	{
-		server.destroy();
+		if (server != null)
+		{
+			server.destroy();
+		}
+	}
+
+	private static void needsRelay()
+	{
+		assumeTrue("relay.py not found, see the class comment", server != null);
 	}
 
 	private static JsonObject row(String text)
@@ -78,19 +97,20 @@ public class EndToEndTest
 	{
 		ChunkWriter writer = new ChunkWriter(GSON);
 		writer.open(row(
-			"{'type':'friendcam.header','format':'friendcam/2','game':'osrs','osrs':{'cache_revision':1},'spatial':{'dimension':'osrs:surface'}}"));
+			"{'type':'friendcam.header','format':'friendcam/4','game':'osrs','osrs':{'cache_revision':1},'spatial':{'dimension':'osrs:surface'}}"));
 		return writer;
 	}
 
 	private static JsonObject at(double t, int x)
 	{
-		return row("{'type':'osrs.motion','user_id':'player','elapsed_s':" + t + ",'payload':{'samples':[['player'," + x
-			+ ",10,0,0,-1,-1,0]]}}");
+		return row("{'type':'osrs.motion','user_id':'player','elapsed_s':" + t
+			+ ",'payload':{'ids':['player'],'samples':[[0," + x + ",10]]}}");
 	}
 
 	@Test
 	public void aFriendSeesTheTakeInOrderAndTheHostKnowsWhoWatches() throws Exception
 	{
+		needsRelay();
 		GroupKey group = new GroupKey(GroupKey.create());
 		Relay host = new Relay(HTTP, GSON, url, group, GroupKey.token()),
 			friend = new Relay(HTTP, GSON, url, group, GroupKey.token());
@@ -157,6 +177,7 @@ public class EndToEndTest
 	@Test
 	public void strangersGetNothing() throws Exception
 	{
+		needsRelay();
 		GroupKey group = new GroupKey(GroupKey.create());
 		Relay host = new Relay(HTTP, GSON, url, group, GroupKey.token());
 		host.beat(card("Host"), List.of());

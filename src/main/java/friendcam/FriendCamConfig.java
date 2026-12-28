@@ -130,10 +130,20 @@ public interface FriendCamConfig extends Config
 		return Camera.USUAL;
 	}
 
+	@ConfigItem(
+		keyName = "popup",
+		name = "Live popup",
+		position = 4,
+		description = "Shows a popup with a Watch button for 15 seconds when someone in your group starts sharing their camera.")
+	default boolean popup()
+	{
+		return true;
+	}
+
 	@ConfigSection(
 		name = "Picture",
 		description = "How your friends' cameras are drawn on your screen. It changes nothing for them.",
-		position = 4)
+		position = 5)
 	String PICTURE = "picture";
 
 	@ConfigItem(
@@ -198,7 +208,7 @@ public interface FriendCamConfig extends Config
 	@ConfigSection(
 		name = "Overlays",
 		description = "What is drawn over the picture. Stats, inventory and equipment only show if your friend shares them.",
-		position = 5)
+		position = 6)
 	String OVERLAYS = "overlays";
 
 	@ConfigItem(

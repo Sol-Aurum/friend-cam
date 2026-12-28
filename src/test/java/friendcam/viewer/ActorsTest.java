@@ -4,10 +4,8 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
-import com.google.gson.JsonPrimitive;
-import java.util.HashMap;
+import friendcam.capture.Movement;
 import java.util.List;
-import java.util.Map;
 import java.util.stream.Collectors;
 import net.runelite.api.Client;
 import net.runelite.api.IndexDataBase;
@@ -22,32 +20,30 @@ public class ActorsTest
 
 	static Footage read(String... rows) throws Exception
 	{
-		String header = "{'type':'friendcam.header','format':'friendcam/2','game':'osrs'}\n";
+		String header = "{'type':'friendcam.header','format':'friendcam/4','game':'osrs'}\n";
 		String data = (header + String.join("\n", rows)).replace('\'', '"');
-		return Rows.read(differences(data));
+		return Rows.read(shortened(data));
 	}
 
-	/** Fixtures give motion in tiles; the footage gives thousandths, as the change since the figure's last. */
-	private static String differences(String data)
+	/** Fixtures give motion as [name, x, y, plane, orientation, animation, frame, pose], in tiles. */
+	private static String shortened(String data)
 	{
-		Map<String, long[]> last = new HashMap<>();
+		Movement movement = new Movement();
 		StringBuilder out = new StringBuilder();
 		for (String line : data.split("\n"))
 		{
 			if (line.contains("\"samples\""))
 			{
 				JsonObject row = new JsonParser().parse(line).getAsJsonObject();
-				for (JsonElement e : row.getAsJsonObject("payload").getAsJsonArray("samples"))
+				JsonObject payload = row.getAsJsonObject("payload");
+				for (JsonElement e : payload.getAsJsonArray("samples"))
 				{
-					JsonArray sample = e.getAsJsonArray();
-					long[] at = last.computeIfAbsent(sample.get(0).getAsString(), id -> new long[2]);
-					for (int i = 0; i < 2; i++)
-					{
-						long now = Math.round(sample.get(i + 1).getAsDouble() * 1000);
-						sample.set(i + 1, new JsonPrimitive(now - at[i]));
-						at[i] = now;
-					}
+					JsonArray a = e.getAsJsonArray();
+					movement.add(a.get(0).getAsString(), Math.round(a.get(1).getAsDouble() * 1000),
+						Math.round(a.get(2).getAsDouble() * 1000), a.get(4).getAsInt(), a.get(5).getAsInt(),
+						a.get(7).getAsInt(), a.get(3).getAsInt(), a.get(6).getAsInt());
 				}
+				movement.take(payload);
 				line = row.toString();
 			}
 			out.append(line).append('\n');

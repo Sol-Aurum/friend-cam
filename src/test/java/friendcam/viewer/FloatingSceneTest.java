@@ -20,7 +20,7 @@ public class FloatingSceneTest
 {
 	private static Footage read() throws Exception
 	{
-		String data = "{\"type\":\"friendcam.header\",\"format\":\"friendcam/2\",\"game\":\"osrs\"}\n"
+		String data = "{\"type\":\"friendcam.header\",\"format\":\"friendcam/4\",\"game\":\"osrs\"}\n"
 			+ "{\"type\":\"osrs.poses\",\"payload\":{\"poses\":[[\"player\",3200,3200,0,0,42,-1,0,0,7,0,-1]]}}\n"
 			+ "{\"type\":\"osrs.object\",\"payload\":{\"objects\":[{\"id\":8,\"x\":3203,\"y\":3200}]}}\n"
 			+ "{\"type\":\"osrs.object\",\"elapsed_s\":0.6,\"payload\":{\"scope\":\"despawned\",\"objects\":[{\"id\":8,\"x\":3203,\"y\":3200}]}}\n"
