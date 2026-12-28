@@ -2,7 +2,7 @@
 
 Friend Cam is built on [3D Replay Recorder](https://github.com/Zoinkwiz/3d-recorder) by [Zoinkwiz](https://github.com/Zoinkwiz). The scene capture and most of the 3D viewer come from there, and its renderer builds on [HCW Kill Cam](https://github.com/Dextiz/hcw-killcam) by SANDR. This is a separate project, so please don't send either of them bug reports about it.
 
-Watch a friend play from a small window in your own client, about 9 seconds behind them.
+Watch a friend play from a small window in your own client, about 14 seconds behind them.
 
 ![A friend fights a King Scorpion, and Friend Cam shows the same fight a few seconds later](docs/watch-a-friend.gif)
 
@@ -25,13 +25,15 @@ You need a relay, a small server that passes the data between you. There is no p
 1. One person presses **Create group** in the side panel and enters the relay's address.
 2. They press **Copy invite** and send it to their friends, who paste it under **Enter invite**.
 3. Anyone who wants to be watched ticks **Camera** under **Sharing Options**. You can also share your stats, inventory and equipment. Everything is off until you tick it.
-4. Press **Watch** next to a friend. The picture takes 10 to 15 seconds to start.
+4. Press **Watch** next to a friend. The picture takes 15 to 25 seconds to start.
 
 Drag the picture to turn the camera, shift-drag to pan and scroll to zoom. Drag the title bar to move the window and the bottom right corner to resize it.
 
 In the separate window, **Add camera** opens another friend and double-clicking a camera enlarges it.
 
-The plugin's settings have picture quality, sky colour, overlays, and an option to follow your friend's own camera. **Send every** sets how often your own camera sends: every 8 game ticks by default, about 9 seconds behind. At 2 ticks your friends see you about 5 seconds late, at 16 about 13. Everyone can choose their own.
+The plugin's settings have picture quality, sky colour, overlays, and an option to follow your friend's own camera. **Send every** sets how often your own camera sends: every 8 game ticks by default, about 14 seconds behind. At 2 ticks your friends see you about 11 seconds late, at 16 about 19. Everyone can choose their own.
+
+Part of that delay is fixed: your client holds everything for at least 6 seconds before sending it, and for at least 15 in the Wilderness. No setting lowers that. It keeps the data from being useful to a bot, or for scouting in a fight.
 
 If the game gets slow while you watch, lower the resolution first: the picture is drawn by your processor, not your graphics card.
 
@@ -43,7 +45,7 @@ While someone watches, they get your position, your camera angle and what a play
 
 Players near you show up too, as "Adventurer 1", "Adventurer 2" and so on. Their names are not sent.
 
-Sharing pauses on PvP worlds. It does **not** pause in the Wilderness.
+Sharing pauses on PvP worlds. It does **not** pause in the Wilderness, but there everything is sent at least 15 seconds late.
 
 The invite is the only key to your group. Anyone who has it can join, watch and pick any display name, and a modified client could send data that slows down or crashes whoever is watching it. You can't kick people, so to remove someone, make a new group.
 

@@ -19,12 +19,13 @@ import java.util.EnumSet;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Queue;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.Executors;
-import java.util.concurrent.ExecutorService;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
@@ -41,6 +42,7 @@ import net.runelite.api.Tile;
 import net.runelite.api.TileObject;
 import net.runelite.api.WorldType;
 import net.runelite.api.events.*;
+import net.runelite.api.gameval.VarbitID;
 import net.runelite.client.callback.ClientThread;
 import net.runelite.client.config.ConfigManager;
 import net.runelite.client.eventbus.Subscribe;
@@ -66,8 +68,13 @@ public class FriendCamPlugin extends Plugin
 		WorldType.BOUNTY,
 		WorldType.PVP_ARENA, WorldType.LAST_MAN_STANDING);
 	private static final long BEAT_S = 4, POLL_MS = 500;
-	/** Game ticks of film waiting for a slow upload, about half a minute. */
-	private static final int MAX_WAITING = 50;
+	/** Game ticks of film waiting for a slow upload, about half a minute on top of the enforced delay. */
+	private static final int MAX_WAITING = 75;
+	/**
+	 * How old everything is, at the least, before it leaves this client, so that it is of little use for reacting to the
+	 * game or for scouting. Deliberately not a setting.
+	 */
+	static final long MIN_DELAY_NANOS = 6_000_000_000L, WILDERNESS_DELAY_NANOS = 15_000_000_000L;
 	/** Keeps filming through a lost beat, for as long as the relay remembers who watches. */
 	private static final long LOST_NANOS = 15_000_000_000L;
 
@@ -110,7 +117,9 @@ public class FriendCamPlugin extends Plugin
 	private final String token = GroupKey.token();
 	private ScheduledExecutorService net;
 	private ScheduledExecutorService downloads;
-	private ExecutorService uploads;
+	private ScheduledExecutorService uploads;
+	/** In the order they were filmed. Every upload task takes the first. */
+	private Queue<Runnable> held;
 	private volatile boolean enabled;
 	private volatile Relay relay;
 	/** The open cameras. Changed on the client thread only. */
@@ -140,6 +149,10 @@ public class FriendCamPlugin extends Plugin
 	private boolean resting;
 	/** Nanoseconds. Tests shorten it. */
 	long rest = 5_000_000_000L;
+	long minDelay = MIN_DELAY_NANOS, wildernessDelay = WILDERNESS_DELAY_NANOS;
+	/** Some of what was filmed since the last chunk was in the Wilderness. */
+	private boolean wilderness, inWilderness;
+	private long lastRelease = System.nanoTime();
 	// Swing thread.
 	private FriendCamPanel panel;
 	private NavigationButton button;
@@ -163,7 +176,9 @@ public class FriendCamPlugin extends Plugin
 		camera = new Camera(client, gson, this::send, System::nanoTime);
 		net = Executors.newSingleThreadScheduledExecutor(task -> thread(task, "Friend Cam"));
 		downloads = Executors.newScheduledThreadPool(Room.MOST, task -> thread(task, "Friend Cam in"));
-		uploads = Executors.newSingleThreadExecutor(task -> thread(task, "Friend Cam out"));
+		held = new ConcurrentLinkedQueue<>();
+		waiting.set(0);
+		uploads = Executors.newSingleThreadScheduledExecutor(task -> thread(task, "Friend Cam out"));
 		net.execute(this::connect);
 		net.scheduleWithFixedDelay(this::beat, 1, BEAT_S, TimeUnit.SECONDS);
 		SwingUtilities.invokeLater(() ->
@@ -201,7 +216,7 @@ public class FriendCamPlugin extends Plugin
 		}
 		net.shutdown();
 		downloads.shutdown();
-		uploads.shutdown();
+		uploads.shutdownNow();
 		SwingUtilities.invokeLater(() ->
 		{
 			if (button != null)
@@ -750,44 +765,52 @@ public class FriendCamPlugin extends Plugin
 		{
 			return;
 		}
+		// A chunk filmed after leaving the Wilderness still has to wait for those before it.
+		long now = System.nanoTime();
+		lastRelease = Math.max(lastRelease, now + (wilderness ? wildernessDelay : minDelay));
+		wilderness = inWilderness;
 		waiting.incrementAndGet();
+		Queue<Runnable> queue = held;
+		queue.add(() -> upload(to, writer, take, number, rows, last));
 		try
 		{
-			uploads.execute(() ->
-			{
-				try
-				{
-					if (brokenTake == take || to != relay)
-					{
-						return;
-					}
-					if (!config.share())
-					{
-						brokenTake = take;
-						return;
-					}
-					byte[] packed = writer.pack(rows);
-					try
-					{
-						to.put(take, number, packed, last);
-					}
-					catch (IOException first)
-					{
-						to.put(take, number, packed, last);
-					}
-				}
-				catch (IOException | RuntimeException e)
-				{
-					log.debug("Friend Cam upload", e);
-					brokenTake = take;
-				}
-				finally
-				{
-					waiting.decrementAndGet();
-				}
-			});
+			uploads.schedule(() -> queue.remove().run(), lastRelease - now, TimeUnit.NANOSECONDS);
 		}
 		catch (RejectedExecutionException stopped)
+		{
+			waiting.decrementAndGet();
+		}
+	}
+
+	private void upload(Relay to, ChunkWriter writer, long take, int number, List<JsonObject> rows, boolean last)
+	{
+		try
+		{
+			if (brokenTake == take || to != relay)
+			{
+				return;
+			}
+			if (!config.share())
+			{
+				brokenTake = take;
+				return;
+			}
+			byte[] packed = writer.pack(rows);
+			try
+			{
+				to.put(take, number, packed, last);
+			}
+			catch (IOException first)
+			{
+				to.put(take, number, packed, last);
+			}
+		}
+		catch (IOException | RuntimeException e)
+		{
+			log.debug("Friend Cam upload", e);
+			brokenTake = take;
+		}
+		finally
 		{
 			waiting.decrementAndGet();
 		}
@@ -844,6 +867,8 @@ public class FriendCamPlugin extends Plugin
 		}
 		camera.sharing(config.shareStats(), config.shareInventory(), config.shareEquipment());
 		camera.every(config.updateTicks());
+		inWilderness = client.getVarbitValue(VarbitID.INSIDE_WILDERNESS) == 1;
+		wilderness = inWilderness || wilderness && camera.rolling();
 		camera.gameTick(watched && note.isEmpty() && !resting);
 	}
 

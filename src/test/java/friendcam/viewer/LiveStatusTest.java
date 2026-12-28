@@ -39,9 +39,9 @@ public class LiveStatusTest
 		viewer.trouble("");
 		viewer.tick();
 		assertEquals("Starting camera...", text(window));
-		now[0] += 31_000_000_000L;
+		now[0] += 46_000_000_000L;
 		viewer.tick();
-		assertEquals("Bob's connection is slow...", text(window));
+		assertEquals("Waiting for Bob's camera...", text(window));
 		when(client.getGameState()).thenReturn(GameState.LOGIN_SCREEN);
 		viewer.tick();
 		assertEquals("Log in to keep watching", text(window));

@@ -124,7 +124,7 @@ public interface FriendCamConfig extends Config
 		keyName = "updateTicks",
 		name = "Send every",
 		position = 3,
-		description = "How often your own camera sends, in game ticks. Friends see you about 5 seconds late at 2 ticks, 9 at 8 and 13 at 16. Everyone in a group can choose their own.")
+		description = "How often your own camera sends, in game ticks. Friends see you about 11 seconds late at 2 ticks, 14 at 8 and 19 at 16, and about 10 seconds more in the Wilderness. At least 6 seconds of that, or 15 in the Wilderness, always passes before anything is sent.")
 	default int updateTicks()
 	{
 		return Camera.USUAL;

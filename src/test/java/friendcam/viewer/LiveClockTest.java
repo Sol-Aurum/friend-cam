@@ -173,4 +173,43 @@ public class LiveClockTest
 			assertTrue(what + ": stopped " + late[1], late[1] <= (c[1] < c[0] ? .03 : 2 * chunk));
 		}
 	}
+
+	/** Held for 6 seconds, and for 15 while the friend is in the Wilderness, from 60 to 120 seconds in. */
+	@Test
+	public void goingInAndOutOfTheWilderness()
+	{
+		for (int ticks : new int[]{2, 8, 16})
+		{
+			LiveClockTest test = new LiveClockTest();
+			double chunk = ticks * .6, end = 0, release = 0, stopped = 0, outside = 0, inside = 0;
+			test.clock.pace(chunk);
+			java.util.Deque<double[]> way = new java.util.ArrayDeque<>();
+			for (int i = 0; i < 50 * 240; i++)
+			{
+				double live = i / 50.0;
+				if (i % (ticks * 30) == 0)
+				{
+					boolean wild = live > 60 && live - chunk < 120;
+					release = Math.max(release, live + (wild ? 15 : 6));
+					way.add(new double[]{release + .6, live});
+				}
+				while (!way.isEmpty() && way.peek()[0] <= live)
+				{
+					end = way.remove()[1];
+				}
+				test.clock.tick(end, 0, false, test.now += 20_000_000L);
+				if (live > 50 && !test.clock.playing())
+				{
+					stopped += .02;
+				}
+				outside = i == 50 * 58 ? live - test.clock.time() : outside;
+				inside = i == 50 * 118 ? live - test.clock.time() : inside;
+			}
+			double after = 240 - test.clock.time();
+			assertEquals(6 + chunk + 2.8 + .6, outside, .8);
+			assertTrue("inside: " + inside, inside > 15 + chunk);
+			assertTrue("after: " + after, after < outside + 1.7);
+			assertTrue("stopped: " + stopped, stopped < 9 + chunk);
+		}
+	}
 }

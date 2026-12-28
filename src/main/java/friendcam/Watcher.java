@@ -23,7 +23,7 @@ final class Watcher
 	}
 
 	/** A chunk missing or unreadable for this long, with a newer take already going, is given up on. */
-	private static final long LOST_MS = 12_000, EXPECT_MS = 20_000;
+	private static final long LOST_MS = 12_000, EXPECT_MS = 40_000;
 	final String member, name;
 	private final Source source;
 	final Screen screen;

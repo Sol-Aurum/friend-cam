@@ -95,7 +95,7 @@ public final class LiveViewer
 	private final Supplier<Picture> picture;
 	private final LongSupplier nanos;
 	/** Beyond these, a picture that isn't there yet, or has stopped, needs explaining. */
-	private static final double SLOW_START_S = 30, STALLED_S = 1;
+	private static final double SLOW_START_S = 45, STALLED_S = 1;
 	private boolean closed;
 	private String trouble = "";
 	private long lastPlayed;
@@ -209,7 +209,7 @@ public final class LiveViewer
 		}
 		stopped(!trouble.isEmpty() ? trouble
 			: !started && waited < SLOW_START_S ? "Starting camera..."
-				: clock.settling() && waited < SLOW_START_S ? "Changing delay..." : name + "'s connection is slow...");
+				: clock.settling() && waited < SLOW_START_S ? "Changing delay..." : "Waiting for " + name + "'s camera...");
 	}
 
 	private void stopped(String why)

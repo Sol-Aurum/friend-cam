@@ -175,6 +175,7 @@ public class FriendCamPluginTest
 			when(client.getWorldType()).thenReturn(EnumSet.noneOf(WorldType.class));
 			when(config.share()).thenReturn(true);
 			plugin.rest = 2_000_000_000L;
+			plugin.minDelay = 0;
 			set("relay", new Relay(new OkHttpClient(), new Gson(), "http://127.0.0.1:" + server.getAddress().getPort(),
 				new GroupKey(GroupKey.create()), GroupKey.token()));
 			set("watched", true);
@@ -421,5 +422,79 @@ public class FriendCamPluginTest
 		{
 			server.stop(0);
 		}
+	}
+
+	@Test
+	public void nothingLeavesBeforeItIsOldEnough() throws Exception
+	{
+		assertEquals("seconds", 6, FriendCamPlugin.MIN_DELAY_NANOS / 1e9, 0);
+		assertEquals("seconds", 15, FriendCamPlugin.WILDERNESS_DELAY_NANOS / 1e9, 0);
+		assertEquals(FriendCamPlugin.MIN_DELAY_NANOS, plugin.minDelay);
+		assertEquals(FriendCamPlugin.WILDERNESS_DELAY_NANOS, plugin.wildernessDelay);
+		List<String> order = new java.util.concurrent.CopyOnWriteArrayList<>();
+		java.util.Map<String, Long> arrived = new ConcurrentHashMap<>(), filmed = new java.util.HashMap<>();
+		HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+		server.createContext("/", exchange ->
+		{
+			String number = exchange.getRequestURI().getPath().replaceAll(".*/", "");
+			arrived.put(number, System.nanoTime());
+			order.add(number);
+			exchange.getRequestBody().readAllBytes();
+			exchange.sendResponseHeaders(204, -1);
+			exchange.close();
+		});
+		server.start();
+		try
+		{
+			inAGroup();
+			when(config.share()).thenReturn(true);
+			set("relay", new Relay(new OkHttpClient(), new Gson(),
+				"http://127.0.0.1:" + server.getAddress().getPort(), new GroupKey(GroupKey.create()), GroupKey.token()));
+			plugin.minDelay = 400_000_000L;
+			plugin.wildernessDelay = 1_200_000_000L;
+			java.lang.reflect.Method send = FriendCamPlugin.class.getDeclaredMethod("send",
+				friendcam.capture.ChunkWriter.class, long.class, int.class, List.class, boolean.class);
+			send.setAccessible(true);
+			// Outside, inside, one that began inside and ended outside, and two more outside.
+			boolean[] had = {false, true, true, false, false}, in = {false, true, false, false, false};
+			for (int i = 0; i < 5; i++)
+			{
+				set("wilderness", had[i]);
+				set("inWilderness", in[i]);
+				filmed.put("" + i, System.nanoTime());
+				send.invoke(plugin, new friendcam.capture.ChunkWriter(new Gson()), 1000L, i, List.of(), i == 4);
+				assertEquals("the next chunk starts where the player is now", in[i], get(plugin, "wilderness"));
+				Thread.sleep(30);
+			}
+			for (int i = 0; i < 100 && order.size() < 5; i++)
+			{
+				Thread.sleep(50);
+			}
+			assertEquals(List.of("0", "1", "2", "3", "4"), order);
+			for (int i = 0; i < 5; i++)
+			{
+				long age = arrived.get("" + i) - filmed.get("" + i);
+				assertTrue(i + " was " + age, age >= (had[i] ? plugin.wildernessDelay : plugin.minDelay));
+			}
+			assertTrue("outside is not held as long", arrived.get("0") - filmed.get("0") < plugin.wildernessDelay);
+		}
+		finally
+		{
+			server.stop(0);
+		}
+	}
+
+	@Test
+	public void theGameSaysWhenItIsTheWilderness() throws Exception
+	{
+		inAGroup();
+		when(client.getGameState()).thenReturn(GameState.LOGGED_IN);
+		when(client.getWorldType()).thenReturn(EnumSet.noneOf(WorldType.class));
+		when(client.getVarbitValue(net.runelite.api.gameval.VarbitID.INSIDE_WILDERNESS)).thenReturn(1);
+		plugin.onGameTick(new GameTick());
+		assertEquals(true, get(plugin, "wilderness"));
+		when(client.getVarbitValue(net.runelite.api.gameval.VarbitID.INSIDE_WILDERNESS)).thenReturn(0);
+		plugin.onGameTick(new GameTick());
+		assertEquals("nothing is being filmed, so nothing is left to hold", false, get(plugin, "wilderness"));
 	}
 }
